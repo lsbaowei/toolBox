@@ -7,7 +7,7 @@
 | [`timewindow`](timewindow) | `TimeWindow` | 绝对时间窗桶；整分钟过后整桶删除，不必逐 key 判断过期 |
 | [`minutering`](minutering) | `MinuteRing` | 固定 60 个环形桶；每拍顺序清一格，桶内可能仍有未过期 key |
 
-设计说明见同目录的 `README_task_1.md` 与 `README_task_2.md`（早期方案，实现已演进）。
+`README_task_1.md`、`README_task_2.md` 是早期草案。task 1 的固定环加全桶扫描（原 `durationring`）已删除，由 `timewindow` 取代。
 
 ## 共同语义
 
@@ -113,7 +113,7 @@ func main() {
 | --- | --- | --- |
 | 桶数量 | 不固定：预建未来 `Horizon`，过期后整桶删除 | 固定 60 个，环形复用 |
 | 桶含义 | 绝对时间窗（默认每分钟一桶） | 物理槽 `绝对槽 % 60` |
-| 超长 TTL | 压成 4h + 随机 [0, 2h) | 可跨多圈，靠 `ExpireAt` 判断 |
+| 超长 TTL | 压进窗口末尾 10% | 可跨多圈，靠 `ExpireAt` 判断 |
 | 清理对象 | 已经整分钟过去的桶 | 顺序上的下一个物理槽 |
 
 ### 清理时要不要逐 key 判断过期
