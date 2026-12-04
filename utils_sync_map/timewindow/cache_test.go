@@ -206,13 +206,30 @@ func TestTimeWindowHorizonLimits(t *testing.T) {
 		t.Fatalf("horizon=%v want %v", low.horizon, MinHorizon)
 	}
 
-	high := New(Config{DisableCleanup: true, Horizon: 72 * time.Hour})
+	high := New(Config{DisableCleanup: true, Horizon: 30 * 24 * time.Hour})
 	t.Cleanup(high.Close)
 	if high.horizon != MaxHorizon {
 		t.Fatalf("horizon=%v want %v", high.horizon, MaxHorizon)
 	}
 	if high.horizonSlots() != int64(MaxHorizon/BucketDuration) {
 		t.Fatalf("slots=%d", high.horizonSlots())
+	}
+}
+
+func TestTimeWindowTTLOverWeekSpreadsAcrossLastDay(t *testing.T) {
+	d := newTestRing(t, Config{Horizon: MaxHorizon})
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano()
+	d.setNowFn(func() int64 { return base })
+
+	d.Store("far", "v", 30*24*time.Hour)
+	raw, ok := d.m1.Load("far")
+	if !ok {
+		t.Fatal("missing entry")
+	}
+	ttl := time.Duration(raw.(*Entry).ExpireAt - base)
+	baseTTL, span := clampBounds(MaxHorizon)
+	if ttl < baseTTL || ttl >= baseTTL+span {
+		t.Fatalf("clamped ttl=%v want in [%v, %v)", ttl, baseTTL, baseTTL+span)
 	}
 }
 

@@ -2,8 +2,8 @@
 //
 // 与 minutering（固定 60 个环形桶）不同：
 //   - 每分钟一个绝对桶，桶数量随时间窗增长，不是环形复用；
-//   - 时间窗可配置，限制在 6～48 小时，默认 6 小时，并定时向前补建；
-//   - TTL 超过时间窗时，压到窗口后三分之一内的随机值；
+//   - 时间窗可配置，限制在 6 小时～7 天，默认 6 小时，并定时向前补建；
+//   - TTL 超过时间窗时，伪随机落在窗口末尾 10%，避免堆在最后一个桶；
 //   - 整分钟过去后，该桶内数据全部过期，后台整桶删除，不必逐 key 判断是否过期。
 package timewindow
 
@@ -22,7 +22,7 @@ const (
 	// MinHorizon 时间窗下限。
 	MinHorizon = 6 * time.Hour
 	// MaxHorizon 时间窗上限。
-	MaxHorizon = 48 * time.Hour
+	MaxHorizon = 7 * 24 * time.Hour
 	// DefaultHorizon 默认时间窗，与下限相同。
 	DefaultHorizon = MinHorizon
 	// DefaultTickInterval 默认补建新桶与清理过期桶的节奏。
@@ -35,7 +35,7 @@ var hashSeed = maphash.MakeSeed()
 
 // Config 为 TimeWindow 的可调参数。零值字段在 New 时填入默认值。
 type Config struct {
-	// Horizon 预创建的未来时间窗。小于 6 小时按 6 小时，大于 48 小时按 48 小时。
+	// Horizon 预创建的未来时间窗。小于 6 小时按 6 小时，大于 7 天按 7 天。
 	// 零值使用 6 小时。桶宽固定为 1 分钟。
 	Horizon time.Duration
 	// TickInterval 补建新桶与清理过期桶的间隔，默认 1 分钟。
@@ -154,7 +154,7 @@ func (d *TimeWindow) horizonSlots() int64 {
 }
 
 // Store 写入业务数据与过期索引。ttl <= 0 时等价于 Delete。
-// ttl 超过时间窗时，压到窗口后三分之一内的随机值。
+// ttl 超过时间窗时，伪随机落在 [窗口 - 窗口/10, 窗口)。
 func (d *TimeWindow) Store(key, value any, ttl time.Duration) {
 	if ttl <= 0 {
 		d.Delete(key)
@@ -242,13 +242,13 @@ func normalizeHorizon(h time.Duration) time.Duration {
 	return h
 }
 
-// clampBounds 把超长 TTL 压进时间窗的后三分之一。
+// clampBounds 把超长 TTL 打散到 [horizon - horizon/10, horizon)。
 func clampBounds(horizon time.Duration) (base, span time.Duration) {
-	base = horizon * 2 / 3
-	span = horizon - base
+	span = horizon / 10
 	if span <= 0 {
 		span = time.Minute
 	}
+	base = horizon - span
 	return base, span
 }
 
