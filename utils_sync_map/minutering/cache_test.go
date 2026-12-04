@@ -99,6 +99,52 @@ func TestMinuteRingDueMinuteAvoidsCurrentSlot(t *testing.T) {
 	}
 }
 
+func TestMinuteRingShortTTLMissesBucketBeingCleaned(t *testing.T) {
+	// 12:01 这一拍正在扫的桶，是当前时间槽本身。
+	// TTL 不到 60 秒时，due 至少是当前槽的下一格，不会写进正在遍历的桶。
+	m := newTestRing(t)
+	scanAt := time.Date(2026, 1, 1, 12, 1, 0, 0, time.UTC).UnixNano()
+	var now atomic.Int64
+	now.Store(scanAt)
+	m.setNowFn(func() int64 { return now.Load() })
+
+	scanning := bucketSlot(m.slotID(scanAt))
+	m.Store("soon", "v", 20*time.Second)
+	raw, ok := m.m1.Load("soon")
+	if !ok {
+		t.Fatal("missing entry")
+	}
+	entry := raw.(*Entry)
+	if entry.BucketSlot == scanning {
+		t.Fatalf("short TTL stored into the bucket being cleaned: slot=%d", scanning)
+	}
+
+	m.cleanupBucket(scanning)
+	if _, ok := m.Load("soon"); !ok {
+		t.Fatal("scan of the current bucket deleted a key that lives in the next slot")
+	}
+
+	// 安全网：即便未过期的短 TTL 被放进正在扫的桶，这次遍历也不删。
+	kept := &Entry{
+		Value:      "kept",
+		ExpireAt:   scanAt + int64(30*time.Second),
+		BucketSlot: scanning,
+	}
+	m.m1.Store("kept", kept)
+	m.buckets[scanning].items.Store("kept", kept.ExpireAt)
+	m.cleanupBucket(scanning)
+	if got, ok := m.Load("kept"); !ok || got != "kept" {
+		t.Fatalf("unexpired key in the bucket being cleaned was deleted: got=%v ok=%v", got, ok)
+	}
+
+	// 指针对齐走到它真正落入的桶时，20 秒 TTL 已经过期。
+	now.Store(scanAt + int64(time.Minute))
+	m.cleanupBucket(entry.BucketSlot)
+	if _, ok := m.Load("soon"); ok {
+		t.Fatal("expected short TTL removed when its own bucket is scanned")
+	}
+}
+
 func TestMinuteRingStaleIndexDoesNotDeleteNewEntry(t *testing.T) {
 	m := newTestRing(t)
 	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC).UnixNano()
